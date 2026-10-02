@@ -1,0 +1,27 @@
+name: tests
+
+on: push  # every branch; a PR shows the checks for its branch's latest push
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt coverage==7.16.2
+      - name: Migrations match the models
+        run: python manage.py makemigrations --check --dry-run
+        env:
+          DJANGO_DEBUG: "1"
+      - name: Tests, 80% coverage minimum
+        run: |
+          coverage run --source=recovery manage.py test recovery
+          coverage report --fail-under=80
