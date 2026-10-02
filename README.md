@@ -15,7 +15,7 @@ export DJANGO_DEBUG=1 EXOTEL_DRY_RUN=1                    # dry run: no real cal
 
 Log in at http://localhost:8000 as `agent1` (agent app) or `ops` (admin at `/admin/`, CSV import at `/ops/import/`). Password: `demo-pass-2026` unless you passed `--password`.
 
-Tests: `.venv/Scripts/python manage.py test recovery` (coverage: `python -m coverage run --source=recovery manage.py test recovery && python -m coverage report`).
+Tests: `.venv/Scripts/python manage.py test recovery` (coverage: `python -m coverage run --source=recovery manage.py test recovery && python -m coverage report`). GitHub Actions runs the same on every push, plus a missing-migration check, and fails below 80% coverage (`.github/workflows/tests.yml`).
 
 ## What each rule maps to
 
