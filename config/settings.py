@@ -46,6 +46,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'recovery.access.two_factor_middleware',  # staff sessions must have passed two-factor login
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -121,6 +122,7 @@ MEDIA_ROOT = BASE_DIR / "media"  # ponytail: local disk; production stores recor
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "agent_home"
 LOGOUT_REDIRECT_URL = "login"
+SESSION_COOKIE_AGE = 12 * 60 * 60  # log in again every working day
 
 # Exotel: per-lender credentials come from env EXOTEL_<LENDER_CODE>_KEY / EXOTEL_<LENDER_CODE>_TOKEN.
 EXOTEL_WEBHOOK_TOKEN = os.environ.get("EXOTEL_WEBHOOK_TOKEN") or ("dev-token" if DEBUG or TESTING else "")

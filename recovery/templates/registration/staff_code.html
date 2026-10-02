@@ -1,0 +1,16 @@
+{% extends "recovery/base.html" %}
+{% block title %}Authenticator code{% endblock %}
+{% block content %}
+<h1>{% if enrolling %}Set up your authenticator{% else %}Authenticator code{% endif %}</h1>
+<form method="post" class="card">
+  {% csrf_token %}
+  {% if enrolling %}
+    <p style="margin:0">Staff logins need a second step. In Google Authenticator, Microsoft Authenticator or any authenticator app, add a time-based account with this setup key:</p>
+    <code style="font-size:1.1rem;letter-spacing:.08em;word-break:break-all">{{ secret }}</code>
+    <span class="muted">On the phone with the app, you can <a href="{{ uri }}">open the key in it directly</a>. Don't share this key.</span>
+  {% endif %}
+  <label for="id_code">6-digit code from the app</label>
+  <input id="id_code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required autofocus>
+  <button type="submit">Log in</button>
+</form>
+{% endblock %}

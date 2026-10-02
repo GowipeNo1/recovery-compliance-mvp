@@ -64,6 +64,11 @@ def _text_files(account, events, results):
           a.antecedents_verified_on or "", a.active]
          for a in Agent.objects.filter(pk__in=agent_ids).select_related("user", "agency")],
         ["agent", "agency", "iibf_certificate", "certificate_expiry", "engaged_on", "antecedents_verified_on", "active"])
+    files["access_log.csv"] = _csv(
+        [[_when(a.at), a.username, a.get_action_display(), a.ip or "",
+          json.dumps(a.detail, ensure_ascii=False, sort_keys=True) if a.detail else ""]
+         for a in account.audit_events.order_by("at", "pk")],
+        ["time_ist", "user", "action", "ip", "detail"])
     for transcript in Transcript.objects.filter(recording__event__in=results, state="done").select_related("recording"):
         files[f"calls/{transcript.recording.event_id}.txt"] = render_transcript(transcript).encode()
     flags = ReviewFlag.objects.filter(transcript__recording__event__account=account).select_related(

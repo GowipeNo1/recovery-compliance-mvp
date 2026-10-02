@@ -121,7 +121,7 @@ def route_inbound(params):
     account = None
     if number:
         account = (Account.objects.filter(Q(borrower_phone=number) | Q(guarantor_phone=number), lender=lender,
-                                          status="open", agent__active=True)
+                                          status="open", agent__active=True, agency__active=True)
                    .select_related("agent").order_by("-updated_at").first())
     if account:
         party = "borrower" if account.borrower_phone == number else "guarantor"
@@ -142,14 +142,28 @@ def route_inbound(params):
     }
 
 
+TERMINATION_BATCH = 50  # accounts per run, so the admin request finishes; run it again for the rest
+
+
+def notice_sent(account, party, number, kind):
+    """Has this number already had this notice about the account's current agency?"""
+    live = policy.live_notices(account, party, number)
+    if kind == "agency_termination":  # nothing sent since the last termination notice: it still stands
+        return not live.exists() and ContactEvent.objects.filter(
+            account=account, agency_id=account.agency_id, kind="notice", party=party, number=number, reason=kind).exists()
+    return live.filter(reason__in=["field_visit"] if kind == "field_visit" else policy.AGENCY_NOTICES).exists()
+
+
 def send_notice(account, kind):
-    """SMS the agency notice to each party whose current number hasn't had one for this agency. Logs every outcome."""
+    """SMS the notice to each party whose current number hasn't had it for this agency. Logs every outcome.
+    Returns how many were sent."""
     templates = {t.kind: t for t in NoticeTemplate.objects.filter(lender=account.lender, active=True)}
-    template = templates.get(kind) or templates.get("pre_contact")  # the pre-contact text also names the new agency
+    # the pre-contact text names the new agency, so it can stand in for 100M; visit and termination notices can't
+    template = templates.get(kind) or (templates.get("pre_contact") if kind == "agency_change" else None)
+    sent = 0
     for party in PARTY_KEYS:
         number = account.number_for(party)
-        if not number or ContactEvent.objects.filter(account=account, agency_id=account.agency_id, kind="notice",
-                                                     party=party, number=number).exists():
+        if not number or notice_sent(account, party, number, kind):
             continue
         common = {"agency_id": account.agency_id, "party": party, "number": number, "reason": kind}
         if template is None:
@@ -162,6 +176,41 @@ def send_notice(account, kind):
             log(account, "notice_failed", detail={"error": str(exc)[:500]}, **common)
             continue
         log(account, "notice", external_id=sid, status="queued", detail={"template": template.pk, "body": body}, **common)
+        sent += 1
+    return sent
+
+
+def terminate_agency(agency, by, today):
+    """Para 100N: end the agency's engagement, tell its borrowers and guarantors, and unassign each account once
+    every number on it has the termination notice. Returns (unassigned, still assigned); run again to retry."""
+    ended = min(agency.engaged_to or today, today)
+    if agency.active or agency.engaged_to != ended:
+        agency.active, agency.engaged_to = False, ended
+        agency.save(update_fields=["active", "engaged_to", "updated_at"])  # its agents are blocked from here on
+    # ponytail: SMS go out inside the request, a batch at a time; move to a job queue at thousands of accounts.
+    accounts = Account.objects.filter(agency=agency, status="open").select_related("lender", "agency").order_by("pk")
+    unassigned = 0
+    for account in accounts[:TERMINATION_BATCH]:
+        send_notice(account, "agency_termination")  # while the account still names the agency
+        numbers = [(party, account.number_for(party)) for party in PARTY_KEYS if account.number_for(party)]
+        if not all(notice_sent(account, party, number, "agency_termination") for party, number in numbers):
+            continue  # stays assigned so a re-run retries; the inactive agency can't contact them meanwhile
+        with transaction.atomic():
+            previous_agent = account.agent_id
+            account.agency = account.agent = None
+            account.save(update_fields=["agency", "agent", "updated_at"])
+            log(account, "assignment", detail={"from_agency": agency.pk, "from_agent": previous_agent,
+                                               "reason": "agency_terminated", "by": by})
+        unassigned += 1
+    return unassigned, accounts.count()
+
+
+def log_visit(agent, account, party, note, now):
+    """Check the rules, then log a field visit as evidence (para 100L). Returns "" or a reason code."""
+    reason = policy.check(agent, account, party, now, channel="visit")
+    log(account, "visit_blocked" if reason else "visit", agency_id=account.agency_id, agent=agent, party=party,
+        number=account.number_for(party), reason=reason, detail={"note": note[:500]} if note else {})
+    return reason
 
 
 REQUIRED_COLUMNS = {"loan_id", "borrower_name", "borrower_phone", "dues", "agency"}

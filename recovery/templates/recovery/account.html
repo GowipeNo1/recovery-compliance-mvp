@@ -21,8 +21,24 @@
   {% endfor %}
 </div>
 
+{% if visits %}
 <div class="card">
-  <h2 style="margin:0">Outcome of the last call</h2>
+  <h2 style="margin:0">Field visit</h2>
+  <p class="muted" style="margin:0">Log the visit when you arrive. Carry your ID card, your authorisation letter and a copy of the visit notice (para 100X).</p>
+  {% for party, name, blocked in visits %}
+    <form method="post" action="{% url 'visit' account.pk %}" class="row">
+      {% csrf_token %}
+      <input type="hidden" name="party" value="{{ party }}">
+      <input name="note" maxlength="500" placeholder="Note (optional)" aria-label="Visit note for {{ name }}">
+      <button type="submit" {% if blocked %}disabled{% endif %}>Log visit: {{ name }}</button>
+      {% if blocked %}<span class="muted">{{ blocked }}</span>{% endif %}
+    </form>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin:0">Outcome of the last call or visit</h2>
   <form method="post" action="{% url 'outcome' account.pk %}" class="row">
     {% csrf_token %}
     <label for="outcome">Outcome</label>

@@ -1,0 +1,14 @@
+{% extends "recovery/base.html" %}
+{% block title %}Staff log in{% endblock %}
+{% block content %}
+<h1>Staff log in</h1>
+<form method="post" class="card">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <label for="id_username">Username</label><input id="id_username" name="username" autocomplete="username" required>
+  <label for="id_password">Password</label><input id="id_password" name="password" type="password" autocomplete="current-password" required>
+  <span class="muted">Next you'll enter the code from your authenticator app.</span>
+  <button type="submit">Continue</button>
+</form>
+<p class="muted">Recovery agent? <a href="{% url 'login' %}">Log in with your mobile number</a></p>
+{% endblock %}

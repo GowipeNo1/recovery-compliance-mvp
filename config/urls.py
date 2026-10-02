@@ -1,16 +1,22 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import path
+from django.views.generic import RedirectView
 
-from recovery import views
+from recovery import access, views
 
 urlpatterns = [
+    path("admin/login/", RedirectView.as_view(pattern_name="staff_login", query_string=True)),  # no password-only door
     path("admin/", admin.site.urls),
-    path("login/", auth_views.LoginView.as_view(), name="login"),
+    path("login/", access.agent_login, name="login"),
+    path("login/code/", access.agent_login_code, name="login_code"),
+    path("staff/login/", access.staff_login, name="staff_login"),
+    path("staff/login/code/", access.staff_code, name="staff_code"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("", views.agent_home, name="agent_home"),
     path("a/<int:pk>/", views.account_detail, name="account"),
     path("a/<int:pk>/call/", views.call, name="call"),
+    path("a/<int:pk>/visit/", views.visit, name="visit"),
     path("a/<int:pk>/outcome/", views.outcome, name="outcome"),
     path("a/<int:pk>/preference/", views.preference, name="preference"),
     path("ops/import/", views.import_view, name="import"),

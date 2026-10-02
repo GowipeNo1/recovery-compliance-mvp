@@ -4,9 +4,10 @@
 <h1>Log in</h1>
 <form method="post" class="card">
   {% csrf_token %}
-  {% if form.errors %}<div class="msg error" role="alert">Wrong username or password.</div>{% endif %}
-  <label for="id_username">Username</label><input id="id_username" name="username" autocomplete="username" required>
-  <label for="id_password">Password</label><input id="id_password" name="password" type="password" autocomplete="current-password" required>
-  <button type="submit">Log in</button>
+  <label for="id_phone">Your mobile number</label>
+  <input id="id_phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="98765 43210" required>
+  <span class="muted">We'll text you a 6-digit code. Use the number your agency registered for you.</span>
+  <button type="submit">Send code</button>
 </form>
+<p class="muted">Lender or operations staff? <a href="{% url 'staff_login' %}">Staff log in</a></p>
 {% endblock %}
