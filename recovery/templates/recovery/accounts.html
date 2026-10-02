@@ -1,0 +1,13 @@
+{% extends "recovery/base.html" %}
+{% block title %}My accounts{% endblock %}
+{% block content %}
+<h1>My accounts</h1>
+{% for account in accounts %}
+  <a class="card" href="{% url 'account' account.pk %}" style="text-decoration:none;color:inherit">
+    <strong>{{ account.borrower_name }}</strong>
+    <span class="muted">Loan {{ account.loan_id }} · {{ account.dpd }} days past due · ₹{{ account.dues }}</span>
+  </a>
+{% empty %}
+  <p class="muted">No open accounts are assigned to you.</p>
+{% endfor %}
+{% endblock %}

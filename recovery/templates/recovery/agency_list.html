@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recovery agencies engaged by {{ lender.name }}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:16px;color:#161b26;background:#fff}main{max-width:60rem;margin:0 auto}table{width:100%;border-collapse:collapse;font-size:.92rem}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid #d8dce4;vertical-align:top}.muted{color:#586072}</style>
+</head><body><main>
+<h1>Recovery agencies engaged by {{ lender.name }}</h1>
+<p class="muted">Published under RBI's directions on recovery of loan dues (para 100K). Last updated {{ updated|date:"d M Y, H:i" }} IST.
+For complaints about recovery, contact the grievance redressal officer: {{ lender.grievance_name }}, {{ lender.grievance_email }}, {{ lender.grievance_phone }}, {{ lender.grievance_address }}.</p>
+<div style="overflow-x:auto"><table>
+<thead><tr><th>Agency</th><th>Type</th><th>Correspondence address</th><th>Engaged</th><th>Purpose</th></tr></thead>
+<tbody>
+{% for a in agencies %}<tr><td>{{ a.name }}</td><td>{{ a.get_entity_type_display }}</td><td>{{ a.address|default:"–" }}</td>
+<td>{{ a.engaged_from|date:"d M Y" }} – {% if a.engaged_to %}{{ a.engaged_to|date:"d M Y" }}{% else %}ongoing{% endif %}</td><td>{{ a.get_purpose_display }}</td></tr>
+{% empty %}<tr><td colspan="5" class="muted">No agencies are currently engaged.</td></tr>{% endfor %}
+</tbody></table></div>
+</main></body></html>

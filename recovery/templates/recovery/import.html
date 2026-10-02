@@ -1,0 +1,22 @@
+{% extends "recovery/base.html" %}
+{% block title %}Import accounts{% endblock %}
+{% block content %}
+<h1>Import accounts</h1>
+<div class="card">
+  <p class="muted" style="margin:0">CSV columns: loan_id, borrower_name, borrower_phone, guarantor_name, guarantor_phone, dues, dpd, agency, agent_username, status.
+    New or re-assigned accounts get the agency notice by SMS before any call is allowed.</p>
+  <form method="post" enctype="multipart/form-data" class="row">
+    {% csrf_token %}
+    <label for="lender">Lender</label>
+    <select id="lender" name="lender" required>{% for l in lenders %}<option value="{{ l.pk }}">{{ l.name }}</option>{% endfor %}</select>
+    <input id="file" name="file" type="file" accept=".csv,text/csv" required aria-label="CSV file">
+    <button type="submit">Import</button>
+  </form>
+</div>
+{% if done %}
+<div class="card">
+  <strong>{{ created }} created, {{ updated }} updated, {{ errors|length }} skipped</strong>
+  {% for e in errors %}<span class="muted">{{ e }}</span>{% endfor %}
+</div>
+{% endif %}
+{% endblock %}

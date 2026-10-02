@@ -1,0 +1,12 @@
+{% extends "recovery/base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<h1>Log in</h1>
+<form method="post" class="card">
+  {% csrf_token %}
+  {% if form.errors %}<div class="msg error" role="alert">Wrong username or password.</div>{% endif %}
+  <label for="id_username">Username</label><input id="id_username" name="username" autocomplete="username" required>
+  <label for="id_password">Password</label><input id="id_password" name="password" type="password" autocomplete="current-password" required>
+  <button type="submit">Log in</button>
+</form>
+{% endblock %}

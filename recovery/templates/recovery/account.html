@@ -1,0 +1,62 @@
+{% extends "recovery/base.html" %}
+{% block title %}{{ account.borrower_name }}{% endblock %}
+{% block content %}
+<a href="{% url 'agent_home' %}">← My accounts</a>
+<div class="card">
+  <h1 style="margin:0">{{ account.borrower_name }}</h1>
+  <span class="muted">Loan {{ account.loan_id }} with {{ account.lender.name }} · {{ account.dpd }} days past due · ₹{{ account.dues }}</span>
+  {% if account.avoid_windows %}<span class="muted">Don't call: {% for w in account.avoid_windows %}{{ w.0 }}–{{ w.1 }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin:0">Call</h2>
+  <p class="muted" style="margin:0">Your phone rings first, then the person you choose. Calls come from {{ account.lender.name }}'s registered number and are recorded.</p>
+  {% for party, name, blocked in parties %}
+    <form method="post" action="{% url 'call' account.pk %}" class="row">
+      {% csrf_token %}
+      <input type="hidden" name="party" value="{{ party }}">
+      <button type="submit" {% if blocked %}disabled{% endif %}>Call {{ party }}: {{ name }}</button>
+      {% if blocked %}<span class="muted">{{ blocked }}</span>{% endif %}
+    </form>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2 style="margin:0">Outcome of the last call</h2>
+  <form method="post" action="{% url 'outcome' account.pk %}" class="row">
+    {% csrf_token %}
+    <label for="outcome">Outcome</label>
+    <select id="outcome" name="outcome" required>
+      {% for key, label in outcomes.items %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+    </select>
+    <input id="note" name="note" maxlength="500" placeholder="Note (optional)" aria-label="Note">
+    <button type="submit">Save outcome</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin:0">Borrower's timing request</h2>
+  <form method="post" action="{% url 'preference' account.pk %}" class="row">
+    {% csrf_token %}
+    <label for="avoid_from">Don't call from</label><input id="avoid_from" name="avoid_from" type="time">
+    <label for="avoid_to">to</label><input id="avoid_to" name="avoid_to" type="time">
+    <label><input type="checkbox" name="outside_hours_today"> Borrower asked for a call outside 08:00–19:00 today</label>
+    <button type="submit">Save request</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin:0">History</h2>
+  <table>
+    <thead><tr><th>When</th><th>What</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for e in events %}
+      <tr><td>{{ e.created_at|date:"d M, H:i" }}</td><td>{{ e.get_kind_display }}{% if e.party %} · {{ e.party }}{% endif %}</td>
+        <td>{{ e.reason }}{% if e.status %} {{ e.status }}{% endif %}{% if e.duration_seconds %} · {{ e.duration_seconds }}s{% endif %}</td></tr>
+    {% empty %}
+      <tr><td colspan="3" class="muted">Nothing yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

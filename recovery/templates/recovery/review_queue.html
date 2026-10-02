@@ -1,0 +1,17 @@
+{% extends "recovery/base.html" %}
+{% block title %}Review queue{% endblock %}
+{% block content %}
+<h1>Calls flagged for review</h1>
+<p class="muted">AI only suggests. Listen, read the quote in context, then confirm or dismiss. Every decision is logged on the account.</p>
+{% for flag in flags %}
+  {% with event=flag.transcript.recording.event %}
+  <a class="card" href="{% url 'review_flag' flag.pk %}" style="text-decoration:none;color:inherit">
+    <strong>{{ flag.clause }} · {{ flag.get_severity_display }}</strong>
+    <span>“{{ flag.quote }}”</span>
+    <span class="muted">Loan {{ event.account.loan_id }} · agent {{ event.agent.user.username|default:"–" }} · {{ event.created_at|date:"d M, H:i" }}</span>
+  </a>
+  {% endwith %}
+{% empty %}
+  <p class="muted">Nothing waiting for review.</p>
+{% endfor %}
+{% endblock %}

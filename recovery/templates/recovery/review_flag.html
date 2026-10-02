@@ -1,0 +1,27 @@
+{% extends "recovery/base.html" %}
+{% block title %}Review {{ flag.clause }}{% endblock %}
+{% block content %}
+{% with event=flag.transcript.recording.event %}
+<a href="{% url 'review_queue' %}">← Review queue</a>
+<div class="card">
+  <h1 style="margin:0">{{ flag.clause }}: {{ flag.get_clause_display }}</h1>
+  <span>“{{ flag.quote }}”</span>
+  <span class="muted">{{ flag.explanation }} · suggested by {{ flag.model }} · loan {{ event.account.loan_id }} · {{ event.created_at|date:"d M Y, H:i" }}</span>
+  <audio controls preload="none" src="{% url 'recording_audio' flag.transcript.recording.pk %}" style="width:100%"></audio>
+</div>
+<div class="card">
+  <h2 style="margin:0">Transcript</h2>
+  <table><tbody>
+  {% for seg in flag.transcript.segments %}<tr><td class="muted">{% if seg.start is not None %}{{ seg.start|floatformat:0 }}s {% endif %}{{ seg.speaker }}</td><td>{{ seg.text }}</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+<form method="post" class="card">
+  {% csrf_token %}
+  <label for="note">Note</label><input id="note" name="note" maxlength="500">
+  <div class="row" style="display:flex;gap:8px">
+    <button name="decision" value="confirmed">Confirm breach</button>
+    <button name="decision" value="dismissed" class="secondary">Dismiss</button>
+  </div>
+</form>
+{% endwith %}
+{% endblock %}
