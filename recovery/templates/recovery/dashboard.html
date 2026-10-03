@@ -7,13 +7,13 @@
 {% if pipeline.stuck %}<strong>{{ pipeline.stuck }} stopped after {{ max_attempts }} failed tries</strong>; fix the cause, then use “Retry” under Transcripts in admin.{% endif %}</p>
 <div class="card" style="overflow-x:auto">
 <table>
-  <thead><tr><th>Agency</th><th>Attempts</th><th>Blocked</th><th>Connected</th><th>No recording</th><th>Flags pending</th><th>Breaches confirmed</th><th>Agents needing a certificate within 30 days</th><th>Top block reasons</th></tr></thead>
+  <thead><tr><th>Agency</th><th>Attempts</th><th>Blocked</th><th>Connected</th><th>No recording</th><th>Flags pending</th><th>Breaches confirmed</th><th>Agents needing a certificate within 30 days</th><th>Background checks due within 30 days</th><th>Top block reasons</th></tr></thead>
   <tbody>
   {% for r in rows %}
     <tr><td>{{ r.agency.name }}<br><span class="muted">{{ r.agency.lender.name }}</span></td><td>{{ r.attempts }}</td><td>{{ r.blocked }}</td><td>{{ r.connected }}</td>
-      <td>{{ r.missing_recordings }}</td><td>{{ r.flags_pending }}</td><td>{{ r.flags_confirmed }}</td><td>{{ r.uncertified }} of {{ r.agents }}</td>
+      <td>{{ r.missing_recordings }}</td><td>{{ r.flags_pending }}</td><td>{{ r.flags_confirmed }}</td><td>{{ r.uncertified }} of {{ r.agents }}</td><td>{{ r.checks_due }} of {{ r.agents }}</td>
       <td class="muted">{% for reason, n in r.top_blocks %}{{ reason }} ({{ n }}){% if not forloop.last %}<br>{% endif %}{% empty %}–{% endfor %}</td></tr>
-  {% empty %}<tr><td colspan="9" class="muted">No active agencies.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="10" class="muted">No active agencies.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>

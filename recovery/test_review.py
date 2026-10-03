@@ -13,8 +13,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import review, sarvam
-from .models import Agency, ContactEvent, Recording, ReviewFlag, Transcript
-from .tests import Base
+from .models import Agency, Agent, ContactEvent, Recording, ReviewFlag, Transcript
+from .tests import Base, login_staff
 
 THREAT = "Pay today or the police will arrest you tomorrow."
 
@@ -51,7 +51,7 @@ class ReviewBase(Base):
     def become_superuser(self):
         self.user.is_staff = self.user.is_superuser = True
         self.user.save()
-        self.client.force_login(self.user)
+        login_staff(self.client, self.user)
 
 
 class PipelineTests(ReviewBase):
@@ -358,6 +358,9 @@ class OpsViewTests(ReviewBase):
         self.assertEqual(page.context["rows"][0]["blocked"], 1)
         self.assertEqual(page.context["rows"][0]["flags_pending"], 1)
         self.assertEqual(page.context["pipeline"], {"stuck": 0, "queued": 1})  # done, not yet AI-reviewed
+        self.assertEqual(page.context["rows"][0]["checks_due"], 0)
+        Agent.objects.filter(pk=self.agent.pk).update(antecedents_verified_on=None)
+        self.assertEqual(self.client.get(reverse("dashboard")).context["rows"][0]["checks_due"], 1)
 
     def test_dashboard_counts_empty_recordings_and_stuck_transcripts(self):
         self.recording.file = ""

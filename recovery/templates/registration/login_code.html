@@ -1,0 +1,13 @@
+{% extends "recovery/base.html" %}
+{% block title %}Enter your code{% endblock %}
+{% block content %}
+<h1>Enter your code</h1>
+<form method="post" class="card">
+  {% csrf_token %}
+  <p class="muted" style="margin:0">If your number is registered, a 6-digit code is on its way by SMS. It works for 5 minutes.</p>
+  <label for="id_code">Code</label>
+  <input id="id_code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required autofocus>
+  <button type="submit">Log in</button>
+</form>
+<p class="muted"><a href="{% url 'login' %}">Send a new code</a></p>
+{% endblock %}

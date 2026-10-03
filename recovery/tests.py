@@ -6,6 +6,7 @@ import tempfile
 import urllib.error
 import urllib.request
 import uuid
+import zlib
 from decimal import Decimal
 from unittest import mock
 
@@ -16,7 +17,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from . import exotel, policy, services
+from . import access, exotel, policy, services
 from .models import Account, Agency, Agent, ContactEvent, Lender, NoticeTemplate, Recording
 
 TOKEN = "test-token"
@@ -29,10 +30,19 @@ def at(hour, days=0):
 
 def make_agent(username, agency, **extra):
     user = get_user_model().objects.create_user(username, password="a-long-test-password")
-    fields = {"phone": "+919800000009", "iibf_certificate_no": "DRA9", "iibf_certificate_expiry": dt.date(2030, 1, 1),
-              "engaged_on": dt.date(2026, 6, 1)}
+    fields = {"phone": f"+9198{zlib.crc32(username.encode()) % 10**8:08d}", "iibf_certificate_no": "DRA9",
+              "iibf_certificate_expiry": dt.date(2030, 1, 1), "engaged_on": dt.date(2026, 6, 1),
+              "antecedents_verified_on": timezone.localdate()}
     fields.update(extra)
     return Agent.objects.create(user=user, agency=agency, **fields)
+
+
+def login_staff(client, user):
+    """Log a staff user in as if they had passed the two-factor login."""
+    client.force_login(user)
+    session = client.session
+    session[access.TWO_FACTOR_KEY] = True
+    session.save()
 
 
 class Base(TestCase):
@@ -85,6 +95,12 @@ class PolicyTests(Base):
 
     def test_allows_compliant_call(self):
         self.assertEqual(self.check(), "")
+
+    def test_blocks_agents_without_a_current_background_check(self):
+        for verified in (None, timezone.localdate() - dt.timedelta(days=self.lender.antecedent_recheck_days)):
+            Agent.objects.filter(pk=self.agent.pk).update(antecedents_verified_on=verified)
+            self.agent.refresh_from_db()
+            self.assertEqual(self.check(), "antecedents_not_verified")
 
     def test_blocks_outside_calling_hours(self):
         self.assertEqual(self.check(now=at(7)), "outside_calling_hours")
@@ -514,7 +530,7 @@ class ViewTests(Base):
     def test_call_outside_hours_shows_reason(self):
         with mock.patch("recovery.views.timezone.now", return_value=at(21)):
             resp = self.client.post(reverse("call", args=[self.account.pk]), {"party": "borrower"}, follow=True)
-        self.assertContains(resp, "Outside calling hours")
+        self.assertContains(resp, "Outside contact hours")
 
     def test_rejects_unknown_party(self):
         resp = self.client.post(reverse("call", args=[self.account.pk]), {"party": "neighbour"})
@@ -559,8 +575,130 @@ class ViewTests(Base):
         self.assertEqual(self.client.get(reverse("import")).status_code, 302)
         self.user.is_staff = self.user.is_superuser = True
         self.user.save()
+        login_staff(self.client, self.user)
         upload = io.BytesIO((HEADER + "L-8,Kiran,9866666666,,,700,3,Acme Recoveries,\n").encode())
         upload.name = "accounts.csv"
         resp = self.client.post(reverse("import"), {"lender": self.lender.pk, "file": upload})
         self.assertContains(resp, "1 created")
         self.assertTrue(Account.objects.filter(loan_id="L-8").exists())
+
+
+def template(lender, kind, body):
+    return NoticeTemplate.objects.create(lender=lender, kind=kind, body=body, dlt_template_id="1107000000000009",
+                                         approved_by="Compliance", approved_on=dt.date(2026, 10, 1))
+
+
+class VisitTests(Base):
+    def visit_notice(self, party="borrower", sent=None):
+        with mock.patch("django.utils.timezone.now", return_value=sent or at(10)):
+            ContactEvent.objects.create(account=self.account, agency=self.agency, kind="notice", reason="field_visit",
+                                        party=party, number=self.account.number_for(party),
+                                        external_id=uuid.uuid4().hex, status="queued")
+
+    def visit(self, now, note=""):
+        return services.log_visit(self.agent, self.account, "borrower", note, now)
+
+    def test_first_visit_needs_the_notice_24_hours_before(self):
+        self.notify()  # the pre-contact notice is not the visit notice
+        self.assertEqual(self.visit(at(11)), "no_visit_notice")
+        self.visit_notice(sent=at(10))
+        self.assertEqual(self.visit(at(18)), "no_visit_notice")  # 8 hours
+        self.assertEqual(self.visit(at(9, days=1)), "no_visit_notice")  # 23 hours, though it's the next day
+        self.assertEqual(self.visit(at(10, days=1), note="met borrower"), "")  # 24 hours
+        self.assertEqual(list(ContactEvent.objects.filter(kind__in=["visit", "visit_blocked"]).order_by("pk")
+                              .values_list("kind", flat=True)), ["visit_blocked"] * 3 + ["visit"])
+
+    def test_only_agency_notices_unlock_calls(self):
+        self.visit_notice(sent=at(10, days=-2))
+        self.assertEqual(policy.check(self.agent, self.account, "borrower", at(11)), "no_pre_contact_notice")
+
+    def test_visits_keep_contact_hours_and_the_agent_rules(self):
+        self.visit_notice()
+        self.assertEqual(self.visit(at(20, days=1)), "outside_calling_hours")
+        Agent.objects.filter(pk=self.agent.pk).update(antecedents_verified_on=None)
+        self.agent.refresh_from_db()
+        self.assertEqual(self.visit(at(11, days=1)), "antecedents_not_verified")
+
+    @mock.patch("recovery.exotel.send_sms", return_value="SM1")
+    def test_visit_notice_goes_once_to_each_number_and_needs_its_own_template(self, sms):
+        self.notify()  # an earlier agency notice doesn't stand in for the visit notice
+        self.assertEqual(services.send_notice(self.account, "field_visit"), 0)  # no visit template: no fallback text
+        template(self.lender, "field_visit", "Dear {name}, {agency_name} may visit you about loan {loan_id}.")
+        self.assertEqual(services.send_notice(self.account, "field_visit"), 2)  # borrower and guarantor
+        self.assertEqual(services.send_notice(self.account, "field_visit"), 0)
+        self.assertIn("Acme Recoveries may visit you", sms.call_args.args[2])
+
+    def test_agent_logs_a_visit_from_the_account_page(self):
+        self.visit_notice(sent=at(10, days=-2))
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("account", args=[self.account.pk]))
+        self.assertContains(page, "Log visit")
+        with mock.patch("recovery.views.timezone.now", return_value=at(11)):
+            self.client.post(reverse("visit", args=[self.account.pk]), {"party": "borrower", "note": "met"})
+        self.assertEqual(ContactEvent.objects.get(kind="visit").detail, {"note": "met"})
+
+
+class TerminationTests(Base):
+    def end_template(self):
+        template(self.lender, "agency_termination",
+                 "Dear {name}, {lender_name} has ended its arrangement with {agency_name} for loan {loan_id}.")
+
+    @mock.patch("recovery.exotel.send_sms", return_value="SM1")
+    def test_terminating_an_agency_notifies_and_unassigns_its_borrowers(self, sms):
+        self.end_template()
+        Account.objects.create(lender=self.lender, loan_id="L-PAID", borrower_name="Uma", borrower_phone="+919822222222",
+                               dues=0, status="paid", agency=self.agency)
+        self.assertEqual(services.terminate_agency(self.agency, "ops", timezone.localdate()), (1, 0))  # open only
+        self.assertEqual(sms.call_count, 2)  # borrower and guarantor
+        self.assertIn("ended its arrangement with Acme Recoveries", sms.call_args.args[2])
+        self.account.refresh_from_db()
+        self.agency.refresh_from_db()
+        self.assertEqual((self.account.agency, self.account.agent, self.agency.active), (None, None, False))
+        moved = ContactEvent.objects.get(account=self.account, kind="assignment")
+        self.assertEqual(moved.detail["reason"], "agency_terminated")
+
+    @mock.patch("recovery.exotel.send_sms", return_value="SM1")
+    def test_failed_termination_notices_keep_the_account_until_a_rerun_sends_them(self, sms):
+        self.assertEqual(services.terminate_agency(self.agency, "ops", timezone.localdate()), (0, 1))
+        sms.assert_not_called()  # never the assignment text instead
+        self.assertEqual(ContactEvent.objects.filter(kind="notice_failed", reason="agency_termination").count(), 2)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.agency, self.agency)  # still assigned, but the agency can't reach anyone:
+        routing = services.route_inbound({"CallSid": "IN1", "CallFrom": "09811112222", "CallTo": "01600123456"})
+        self.assertEqual(routing["destination"]["numbers"], ["+918000000000"])  # callbacks go to the lender
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse("agent_home")).status_code, 403)
+        self.end_template()
+        self.assertEqual(services.terminate_agency(self.agency, "ops", timezone.localdate()), (1, 0))
+        self.assertEqual(sms.call_count, 2)
+
+    @mock.patch("recovery.exotel.send_sms", return_value="SM1")
+    def test_a_reinstated_agency_must_notify_again(self, sms):
+        self.end_template()
+        self.notify("borrower")
+        self.notify("guarantor")
+        services.terminate_agency(self.agency, "ops", timezone.localdate())
+        Agency.objects.filter(pk=self.agency.pk).update(active=True, engaged_to=None)
+        Account.objects.filter(pk=self.account.pk).update(agency=self.agency, agent=self.agent)
+        self.account.refresh_from_db()
+        self.agent.refresh_from_db()
+        self.assertEqual(policy.check(self.agent, self.account, "borrower", at(11)), "no_pre_contact_notice")
+        services.send_notice(self.account, "pre_contact")
+        self.assertEqual(policy.check(self.agent, self.account, "borrower", at(11)), "")
+
+
+class AgentRegistryTests(Base):
+    def test_active_agents_need_their_own_valid_mobile_and_a_past_check_date(self):
+        agent = Agent(user=get_user_model().objects.create_user("new"), agency=self.agency, phone="9800000002")
+        with self.assertRaises(ValidationError):
+            agent.full_clean()  # not +91…
+        agent.phone = self.agent.phone
+        with self.assertRaisesMessage(ValidationError, "already uses this mobile"):
+            agent.full_clean()
+        agent.phone = "+919800000002"
+        agent.antecedents_verified_on = timezone.localdate() + dt.timedelta(days=1)
+        with self.assertRaises(ValidationError):
+            agent.full_clean()
+        agent.antecedents_verified_on = None
+        agent.active, agent.phone = False, "old format"
+        agent.full_clean()  # an inactive agent can be saved whatever number they had

@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from . import evidence, policy, review, services
+from . import access, evidence, policy, review, services
 from .models import Account, Agency, Agent, ContactEvent, Lender, Recording, ReviewFlag, Transcript
 
 logger = logging.getLogger(__name__)
@@ -23,13 +23,18 @@ logger = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
+def _ops(perm):
+    """Staff pages: anyone not allowed goes to the staff (two-factor) login."""
+    return permission_required(perm, login_url="staff_login")
+
+
 def _agent(request):
     try:
         agent = request.user.agent
     except Agent.DoesNotExist:
         raise PermissionDenied("Only recovery agents can use this page.") from None
-    if not agent.active:
-        raise PermissionDenied("Your agent profile is inactive.")
+    if not agent.active or not agent.agency.engaged_on(timezone.localdate()):
+        raise PermissionDenied("Your agent profile or your agency's engagement is inactive.")
     return agent
 
 
@@ -49,12 +54,18 @@ def agent_home(request):
 @login_required
 def account_detail(request, pk):
     agent, account = _my_account(request, pk)
+    access.audit(request, "account_viewed", account=account)
     now = timezone.now()
-    parties = [(party, account.name_for(party), policy.REASONS.get(policy.check(agent, account, party, now)))
-               for party in services.PARTY_KEYS if account.number_for(party)]
+    parties = [party for party in services.PARTY_KEYS if account.number_for(party)]
+    calls = [(party, account.name_for(party), policy.REASONS.get(policy.check(agent, account, party, now)))
+             for party in parties]
+    visits = []  # only for accounts the lender sent for field visits (para 100L)
+    if account.events.filter(kind="notice", reason="field_visit", agency_id=account.agency_id).exists():
+        visits = [(party, account.name_for(party),
+                   policy.REASONS.get(policy.check(agent, account, party, now, channel="visit"))) for party in parties]
     events = account.events.select_related("agent__user")[:30]
     return render(request, "recovery/account.html", {
-        "account": account, "parties": parties, "events": events, "outcomes": services.OUTCOMES})
+        "account": account, "parties": calls, "visits": visits, "events": events, "outcomes": services.OUTCOMES})
 
 
 @login_required
@@ -69,6 +80,21 @@ def call(request, pk):
         messages.error(request, policy.REASONS.get(reason, reason))
     else:
         messages.success(request, "Calling: your phone will ring first, then the borrower's.")
+    return redirect("account", pk=account.pk)
+
+
+@login_required
+@require_POST
+def visit(request, pk):
+    agent, account = _my_account(request, pk)
+    party = request.POST.get("party")
+    if party not in services.PARTY_KEYS:
+        return HttpResponseBadRequest("Unknown party.")
+    reason = services.log_visit(agent, account, party, request.POST.get("note", ""), timezone.now())
+    if reason:
+        messages.error(request, policy.REASONS.get(reason, reason))
+    else:
+        messages.success(request, "Visit logged. Show your ID card, authorisation letter and the visit notice.")
     return redirect("account", pk=account.pk)
 
 
@@ -99,7 +125,7 @@ def preference(request, pk):
     return redirect("account", pk=account.pk)
 
 
-@permission_required(["recovery.add_account", "recovery.change_account"])
+@_ops(["recovery.add_account", "recovery.change_account"])
 def import_view(request):
     context = {"lenders": Lender.objects.order_by("name")}
     if request.method == "POST":
@@ -115,6 +141,8 @@ def import_view(request):
                 messages.error(request, "The file must be UTF-8 encoded CSV.")
             else:
                 created, updated, errors = services.import_accounts(lender, text)
+                access.audit(request, "accounts_imported", lender=lender.code, created=created, updated=updated,
+                             errors=len(errors))
                 context.update(created=created, updated=updated, errors=errors, done=True)
     return render(request, "recovery/import.html", context)
 
@@ -159,7 +187,7 @@ def exotel_inbound(request, token):
     return JsonResponse(routing)
 
 
-@permission_required("recovery.change_reviewflag")
+@_ops("recovery.change_reviewflag")
 def review_queue(request):
     flags = (ReviewFlag.objects.filter(status="pending")
              .select_related("transcript__recording__event__account", "transcript__recording__event__agent__user")
@@ -168,7 +196,7 @@ def review_queue(request):
     return render(request, "recovery/review_queue.html", {"flags": flags, "clauses": ReviewFlag.CLAUSES})
 
 
-@permission_required("recovery.change_reviewflag")
+@_ops("recovery.change_reviewflag")
 def review_flag(request, pk):
     flag = get_object_or_404(ReviewFlag.objects.select_related("transcript__recording__event__account"), pk=pk)
     if request.method == "POST":
@@ -178,12 +206,14 @@ def review_flag(request, pk):
             return redirect("review_queue")
         except ValueError as exc:
             messages.error(request, str(exc))
+    access.audit(request, "call_reviewed", account=flag.transcript.recording.event.account, flag=flag.pk)
     return render(request, "recovery/review_flag.html", {"flag": flag, "clauses": ReviewFlag.CLAUSES})
 
 
-@permission_required("recovery.view_recording")
+@_ops("recovery.view_recording")
 def recording_audio(request, pk):
-    recording = get_object_or_404(Recording, pk=pk)
+    recording = get_object_or_404(Recording.objects.select_related("event__account"), pk=pk)
+    access.audit(request, "recording_played", account=recording.event.account, recording=recording.pk)
     if not recording.file:
         raise Http404
     try:
@@ -194,13 +224,15 @@ def recording_audio(request, pk):
     return FileResponse(audio, content_type="audio/mpeg")
 
 
-@permission_required("recovery.view_contactevent")
+@_ops("recovery.view_contactevent")
 def evidence_pack(request, pk):
-    pack, filename = evidence.build_pack(get_object_or_404(Account, pk=pk), request.user)
+    account = get_object_or_404(Account, pk=pk)
+    pack, filename = evidence.build_pack(account, request.user)
+    access.audit(request, "evidence_exported", account=account, file=filename)
     return FileResponse(pack, as_attachment=True, filename=filename, content_type="application/zip")
 
 
-@permission_required("recovery.view_contactevent")
+@_ops("recovery.view_contactevent")
 def dashboard(request):
     days = int(request.GET.get("days", "7")) if request.GET.get("days", "7") in ("1", "7", "30") else 7
     since = timezone.now() - dt.timedelta(days=days)
@@ -222,6 +254,8 @@ def dashboard(request):
             "flags_confirmed": flags.filter(status="confirmed", reviewed_at__gte=since).count(),
             "agents": len(agents),
             "uncertified": sum(1 for a in agents if not a.certificate_ok(today + dt.timedelta(days=30))),
+            "checks_due": sum(1 for a in agents
+                              if not a.antecedents_ok(today + dt.timedelta(days=30), agency.lender.antecedent_recheck_days)),
             "top_blocks": [(policy.REASONS.get(r["reason"], r["reason"]), r["n"]) for r in top],
         })
     stuck = (Q(state="failed", attempts__gte=review.MAX_ATTEMPTS)
